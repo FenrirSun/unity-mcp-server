@@ -40,7 +40,7 @@ import {
   isInstanceSelectionRequired,
   validateSelectedInstance,
 } from "./instance-discovery.js";
-import { debugLog } from "./state-persistence.js";
+import { debugLog, summarizeForDebug } from "./state-persistence.js";
 import { CONFIG } from "./config.js";
 
 // ─── Response size protection ───
@@ -92,6 +92,23 @@ function truncateResponseIfNeeded(contentBlocks) {
   }
 
   return contentBlocks;
+}
+
+function summarizeContentBlocks(contentBlocks) {
+  return contentBlocks.map((block, index) => {
+    if (!block || typeof block !== "object") {
+      return `#${index}:invalid(${typeof block})`;
+    }
+    if (block.type === "text") {
+      const text = typeof block.text === "string" ? block.text : "";
+      return `#${index}:text(len=${text.length})`;
+    }
+    if (block.type === "image") {
+      const data = typeof block.data === "string" ? block.data : "";
+      return `#${index}:image(len=${data.length}, mime=${block.mimeType || "unknown"})`;
+    }
+    return `#${index}:${block.type || "unknown"}(${summarizeForDebug(block)})`;
+  }).join("; ");
 }
 
 // ─── Per-process agent identity ───
@@ -316,6 +333,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 
   try {
+    debugLog(`CALL START tool=${name} args=${summarizeForDebug(args)}`);
     // Allow per-request agent ID override from MCP metadata, but default to
     // the process-level ID which is more reliable for multi-agent scheduling.
     const meta = request.params._meta || {};
@@ -355,6 +373,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
 
     const result = await tool.handler(args || {});
+    debugLog(`CALL RESULT tool=${name} result=${summarizeForDebug(result)}`);
 
     // Build response content blocks
     const contentBlocks = [];
@@ -377,8 +396,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       contentBlocks.push({ type: "text", text: result });
     }
 
-    return { content: truncateResponseIfNeeded(contentBlocks) };
+    const finalContent = truncateResponseIfNeeded(contentBlocks);
+    debugLog(
+      `CALL RESPONSE tool=${name} blocks=${finalContent.length} summary=${summarizeContentBlocks(finalContent)}`
+    );
+    return { content: finalContent };
   } catch (error) {
+    debugLog(`CALL ERROR tool=${name} message=${error.message} stack=${error.stack || "no-stack"}`);
     return {
       content: [
         {
@@ -454,7 +478,33 @@ async function main() {
   );
 }
 
+process.on("uncaughtException", (error) => {
+  debugLog(`PROCESS uncaughtException message=${error.message} stack=${error.stack || "no-stack"}`);
+  console.error("Uncaught exception:", error);
+});
+
+process.on("unhandledRejection", (reason) => {
+  const message = reason instanceof Error
+    ? `${reason.message} stack=${reason.stack || "no-stack"}`
+    : summarizeForDebug(reason);
+  debugLog(`PROCESS unhandledRejection reason=${message}`);
+  console.error("Unhandled rejection:", reason);
+});
+
+process.on("exit", (code) => {
+  debugLog(`PROCESS exit code=${code}`);
+});
+
+process.on("SIGINT", () => {
+  debugLog("PROCESS signal=SIGINT");
+});
+
+process.on("SIGTERM", () => {
+  debugLog("PROCESS signal=SIGTERM");
+});
+
 main().catch((error) => {
+  debugLog(`PROCESS fatalMain message=${error.message} stack=${error.stack || "no-stack"}`);
   console.error("Fatal error:", error);
   process.exit(1);
 });

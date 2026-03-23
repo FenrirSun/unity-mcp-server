@@ -95,3 +95,28 @@ export function debugLog(message) {
     console.error(`[MCP Debug] ${message}`);
   }
 }
+
+/**
+ * Produce a compact, log-safe summary for arbitrary values.
+ * Avoids multi-MB debug lines while still exposing shape and size.
+ * @param {*} value
+ * @returns {string}
+ */
+export function summarizeForDebug(value) {
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  if (typeof value === "string") return `string(len=${value.length})`;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return `${typeof value}(${value})`;
+  }
+  if (Array.isArray(value)) {
+    const first = value.length > 0 ? summarizeForDebug(value[0]) : "empty";
+    return `array(len=${value.length}, first=${first})`;
+  }
+  if (typeof value === "object") {
+    const keys = Object.keys(value);
+    const preview = keys.slice(0, 8).join(",");
+    return `object(keys=${keys.length}${preview ? `:${preview}` : ""})`;
+  }
+  return typeof value;
+}
